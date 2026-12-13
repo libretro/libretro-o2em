@@ -440,6 +440,8 @@ int init_system(void)
       key2[i] = 0;
 
    key2vcnt   = 0;
+   /* the C7010 override below must not outlive its content */
+   vbl_clk    = VBLCLK;
    if (app_data.euro)
       setvideomode(1);
    else

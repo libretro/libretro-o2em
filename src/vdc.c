@@ -134,6 +134,16 @@ static INLINE void mputvid(unsigned int ad, unsigned int len, uint8_t d, uint8_t
    }
 }
 
+/* i8244 character height in rows: 7 - ((y/2 + ptr) & 7), where 0
+ * means 8 (MAME i8244). vdc_sum is the raw char-set pointer plus the
+ * object's Y position divided by two; only its low 3 bits matter.
+ * Shared by single characters and quads so the two cannot diverge. */
+static INLINE int vdc_obj_height(unsigned vdc_sum)
+{
+	int vdc_rows = 7 - (int)(vdc_sum & 7);
+	return vdc_rows ? vdc_rows : 8;
+}
+
 static void draw_char(uint8_t ypos,uint8_t xpos,uint8_t chr,uint8_t col)
 {
 	int j;
@@ -143,12 +153,7 @@ static void draw_char(uint8_t ypos,uint8_t xpos,uint8_t chr,uint8_t col)
 	unsigned int pnt = y * BMPW + ((xpos-8) * 2)+20;
 
 	ypos = ypos >> 1;
-	/* i8244 character height: 7 - ((y/2 + ptr) & 7), where 0 means 8
-	 * (MAME i8244). The previous separable approximation drew one row
-	 * too many for sums 0-5 and nine rows instead of one for sum 6. */
-	n    = 7 - ((ypos + chr) & 7);
-	if (n == 0)
-      n = 8;
+	n    = vdc_obj_height(ypos + chr);
 	
 	if ((pnt+BMPW*2*n >= (unsigned long)clip_low) && (pnt <= (unsigned long)clip_high))
    {
@@ -213,12 +218,9 @@ static void draw_quad(uint8_t ypos, uint8_t xpos, uint8_t cp0l, uint8_t cp0h, ui
 	chp[2] = cp2l | ((cp2h & 1) << 8);
 	chp[3] = cp3l | ((cp3h & 1) << 8);
 	for(i = 0; i < 4; i++) chp[i] = (chp[i] + (ypos >> 1)) & 0x1ff;
-	/* quad height is set by the 4th character and depends on the quad
-	 * Y position exactly like single characters (MAME i8244); the
-	 * previous formula omitted the Y term entirely */
-	lines = 7 - (chp[3] & 7); /* chp[] already includes ypos >> 1 */
-	if (lines == 0)
-		lines = 8;
+	/* quad height is set by the 4th character, with the same formula
+	 * as a single character; chp[3] already includes ypos >> 1 */
+	lines = vdc_obj_height(chp[3]);
 	/* abort drawing if completely over the top clip */
 	if (pnt+BMPW*2*lines < (unsigned long) clip_low) return;
 	/* extract and convert color information */

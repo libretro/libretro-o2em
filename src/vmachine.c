@@ -18,7 +18,6 @@
 #include <stdlib.h>
 #include <errno.h>
 #include <string.h>
-#include <stdio.h>
 #include <time.h>
 #include "audio.h"
 #include "cpu.h"
@@ -861,9 +860,8 @@ size_t savestate_size(void)
       3 * 4 +                /* sound_IRQ, snd_shift_count, snd_period_acc */
       MAXLINES +             /* ColorVector */
       MAXLINES +             /* AudioVector */
-      vpp_state_size()
-      + C7010_StateSize()
-      ;
+      vpp_state_size() +
+      (C7010_IsActive() ? C7010_StateSize() : 0); /* "C7S1" block */
 }
 
 #define ST_S_U8(v)  { data[offset++] = (uint8_t)(v); }
@@ -984,9 +982,12 @@ bool savestate_to_mem(uint8_t *data, size_t size)
    memcpy(data+offset, ColorVector, MAXLINES); offset += MAXLINES;
    memcpy(data+offset, AudioVector, MAXLINES); offset += MAXLINES;
    offset += vpp_state_save(data+offset);
-   if (!C7010_StateSave(data+offset, C7010_StateSize()))
-      return false;
-   offset += C7010_StateSize();
+   if (C7010_IsActive())
+   {
+      if (!C7010_StateSave(data+offset, C7010_StateSize()))
+         return false;
+      offset += C7010_StateSize();
+   }
 
    return true;
 }

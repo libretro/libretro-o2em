@@ -6,6 +6,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <boolean.h>
+#include <retro_inline.h>
 
 
 
@@ -20,11 +21,16 @@ typedef void (*C7010_LogFn)(const char *message);
 
 void C7010_SetLogCallback(C7010_LogFn fn);
 
-bool C7010_IsEnabled(void);
-bool C7010_IsActive(void);
+/* True while the loaded cartridge is the C7010. Read on every 8048
+ * instruction, so it is a plain variable rather than a call. */
+extern bool c7010_active;
+
+static INLINE bool C7010_IsActive(void)
+{
+    return c7010_active;
+}
 
 bool C7010_ConfigureForCartridge(uint32_t cartridgeCrc);
-bool C7010_LoadFirmware(const char *path);
 bool C7010_LoadFirmwareData(const uint8_t *data, size_t size);
 
 void C7010_Reset(void);

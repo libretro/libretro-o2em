@@ -2,7 +2,7 @@
 /* Copyright (c) 2026 Bengt-Ove Peltz / O2EM-NG. */
 #include "c7010_pal.h"
 
-static long long C7010Pal_NormalizePhase(long long phase)
+static long C7010Pal_NormalizePhase(long phase)
 {
     phase %= C7010_PAL_FRAME_PIXELS;
     if (phase < 0)
@@ -12,7 +12,7 @@ static long long C7010Pal_NormalizePhase(long long phase)
 
 void C7010Pal_Compute(unsigned long clk_counter, C7010PalPhase *out)
 {
-    long long phase;
+    long phase;
     int line;
     int pixel;
     int vblank;
@@ -22,7 +22,9 @@ void C7010Pal_Compute(unsigned long clk_counter, C7010PalPhase *out)
         return;
 
     phase = C7010Pal_NormalizePhase(
-        (long long)clk_counter * C7010_PAL_PIXELS_PER_CYCLE +
+        /* the phase repeats every C7010_PAL_BEAM_PERIOD cycles; reducing
+         * first keeps the product in 32 bits */
+        (long)(clk_counter % C7010_PAL_BEAM_PERIOD) * C7010_PAL_PIXELS_PER_CYCLE +
         C7010_PAL_PHASE_INIT);
 
     line = (int)(phase / C7010_PAL_PIXELS_PER_LINE);
@@ -48,11 +50,11 @@ void C7010Pal_Compute(unsigned long clk_counter, C7010PalPhase *out)
 
 int C7010Pal_BeamLineFromMaster(int master_clk)
 {
-    long long line;
+    long line;
 
     if (master_clk < 0)
         master_clk = 0;
-    line = ((long long)master_clk * C7010_PAL_PIXELS_PER_CYCLE + 228LL) /
+    line = ((long)master_clk * C7010_PAL_PIXELS_PER_CYCLE + 228L) /
            C7010_PAL_PIXELS_PER_LINE;
     if (line < 0)
         line = 0;

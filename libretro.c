@@ -4,8 +4,6 @@
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
-#include <stdio.h>
-#include <ctype.h>
 #include <sys/stat.h>
 
 #include <libretro.h>
@@ -612,6 +610,7 @@ done:
    /* Virtual keyboard management */
    update_input_virtual_keyboard(joypad_bits[0]);
 
+   /* Take into account RESET being pressed (F5 is O2EM original setting )*/
    if (key[RETROK_F5] || input_state_cb(0, RETRO_DEVICE_KEYBOARD, 0, RETROK_F5))
    {
        retro_reset();
@@ -1463,5 +1462,4 @@ void retro_run(void)
       video_cb(mbmp, EMUWIDTH, EMUHEIGHT, TEX_WIDTH << 1);
 
    upate_audio();
-
 }

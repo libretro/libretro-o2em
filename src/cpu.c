@@ -1603,7 +1603,8 @@ void cpu_exec(void)
             break;
       }
 
-      C7010_Run8048Cycles((unsigned int)clk, (unsigned int)evblclk);
+      if (C7010_IsActive())
+         C7010_Run8048Cycles((unsigned int)clk, (unsigned int)evblclk);
 
       master_clk+=clk;
       h_clk+=clk;

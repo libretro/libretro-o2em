@@ -175,7 +175,7 @@ static void draw_char(uint8_t ypos,uint8_t xpos,uint8_t chr,uint8_t col)
             d1 = cset[c+j];
             for (b=0; b<8; b++)
             {
-               if (d1 & (0x80u >> b))
+               if (d1 & 0x80)
                {
                   if ((xpos-8+b < 160) && (y+j < 240))
                   {
@@ -184,7 +184,7 @@ static void draw_char(uint8_t ypos,uint8_t xpos,uint8_t chr,uint8_t col)
                   }
                }
                pnt+=2;
-               /* Keep the source row immutable while selecting columns. */
+               d1 = d1 << 1;
             }
             pnt += BMPW*2-16;
          }
@@ -385,7 +385,7 @@ void draw_display(void)
 						sm = (((j%2==0) && (((t>>1) & 1) != (t & 1))) || ((j%2==1) && (t & 1))) ? 1 : 0;
 						d1 = VDCwrite[pnt2++];
 						for (b=0; b<8; b++) {
-							if (d1 & (1u << b)) {
+							if (d1 & 0x01) {
 								if ((x+b+sm < 159) && (y+j < 247)) {
 									mputvid(sm+pnt,4,cl,c);
 									mputvid(sm+pnt+BMPW,4,cl,c);
@@ -394,7 +394,7 @@ void draw_display(void)
 								}
 							}
 							pnt += 4;
-							/* Select the sprite column without shifting the source row. */
+							d1 = d1 >> 1;
 						}
 						pnt += BMPW*4-32;
 					}
@@ -405,14 +405,14 @@ void draw_display(void)
 						sm = (((j%2==0) && (((t>>1) & 1) != (t & 1))) || ((j%2==1) && (t & 1))) ? 1 : 0;
 						d1 = VDCwrite[pnt2++];
 						for (b=0; b<8; b++) {
-							if (d1 & (1u << b)) {
+							if (d1 & 0x01) {
 								if ((x+b+sm<160) && (y+j<249)) {
 									mputvid(sm+pnt,2,cl,c);
 									mputvid(sm+pnt+BMPW,2,cl,c);
 								}
 							}
 							pnt += 2;
-							/* Select the sprite column without shifting the source row. */
+							d1 = d1 >> 1;
 						}
 						pnt += BMPW*2-16;
 					}

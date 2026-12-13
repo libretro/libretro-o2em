@@ -14,6 +14,7 @@
 #include "c7010.h"
 #include "c7010_pal.h"
 #include <compat/msvc.h>
+#include <encodings/crc32.h>
 
 #define C7010_CHESS_CART_CRC 0x77066338UL
 #define C7010_FIRMWARE_SIZE  0x2000u
@@ -70,6 +71,8 @@ typedef struct
     unsigned long to_8048_read_generation;
 
     uint8_t firmware[C7010_FIRMWARE_SIZE];
+    /* FNV-1a 64 of firmware[], computed once when it is loaded */
+    uint64_t firmware_fnv1a;
     uint8_t ram[C7010_RAM_SIZE];
 
     C7010Nsc800 nsc;
@@ -77,7 +80,12 @@ typedef struct
 
 static C7010State gC7010;
 
+/* mirrors gC7010.enabled for the 8048 hot path, see C7010_IsActive() */
+bool c7010_active = false;
+
 static C7010_LogFn gLogFn = NULL;
+
+static uint64_t C7010_StateFnv1a64(const uint8_t *data, size_t size);
 
 static void C7010_Log(const char *fmt, ...)
 {
@@ -90,8 +98,6 @@ static void C7010_Log(const char *fmt, ...)
 
     if (gLogFn)
         gLogFn(buf);
-    else
-        printf("%s", buf);
 }
 
 static bool InterfaceSelected(void)
@@ -105,20 +111,11 @@ void C7010_SetLogCallback(C7010_LogFn fn)
     gLogFn = fn;
 }
 
-bool C7010_IsEnabled(void)
-{
-    return gC7010.enabled;
-}
-
-bool C7010_IsActive(void)
-{
-    return gC7010.enabled;
-}
-
 bool C7010_ConfigureForCartridge(uint32_t cartridgeCrc)
 {
     gC7010.cartridge_crc = cartridgeCrc;
     gC7010.enabled = cartridgeCrc == C7010_CHESS_CART_CRC;
+    c7010_active = gC7010.enabled;
     gC7010.beam_cycles = 0;
     gC7010.t1_last = -1;
     gC7010.vdc_chars_valid = false;
@@ -130,38 +127,6 @@ bool C7010_ConfigureForCartridge(uint32_t cartridgeCrc)
     }
 
     return gC7010.enabled;
-}
-
-bool C7010_LoadFirmware(const char *path)
-{
-    FILE *file;
-    size_t count;
-
-    gC7010.firmware_loaded = false;
-
-    if (!gC7010.enabled || !path)
-        return false;
-
-    file = fopen(path, "rb");
-    if (!file)
-    {
-        C7010_Log("C7010: firmware not found: %s\n", path);
-        return false;
-    }
-
-    count = fread(gC7010.firmware, 1, C7010_FIRMWARE_SIZE, file);
-    fclose(file);
-
-    if (count != C7010_FIRMWARE_SIZE)
-    {
-        C7010_Log("C7010: firmware has wrong size (%lu, expected 8192)\n",
-            (unsigned long)count);
-        return false;
-    }
-
-    gC7010.firmware_loaded = true;
-    C7010_Log("C7010: firmware loaded: %s (8192 bytes)\n", path);
-    return true;
 }
 
 bool C7010_LoadFirmwareData(const uint8_t *data, size_t size)
@@ -176,6 +141,7 @@ bool C7010_LoadFirmwareData(const uint8_t *data, size_t size)
     }
 
     memcpy(gC7010.firmware, data, size);
+    gC7010.firmware_fnv1a = C7010_StateFnv1a64(gC7010.firmware, C7010_FIRMWARE_SIZE);
     gC7010.firmware_loaded = true;
     C7010_Log("C7010: firmware loaded from system directory (8192 bytes)\n");
     return true;
@@ -183,7 +149,10 @@ bool C7010_LoadFirmwareData(const uint8_t *data, size_t size)
 
 void C7010_Unload(void)
 {
+    bool was_enabled = gC7010.enabled;
+
     gC7010.enabled = false;
+    c7010_active = false;
     gC7010.beam_cycles = 0;
     gC7010.t1_last = -1;
     gC7010.vdc_chars_valid = false;
@@ -194,7 +163,8 @@ void C7010_Unload(void)
     gC7010.p1 = 0xFF;
     gC7010.to_nsc800 = 0;
     gC7010.to_8048 = 0;
-    C7010_Log("C7010: unloaded\n");
+    if (was_enabled)
+        C7010_Log("C7010: unloaded\n");
 }
 
 void C7010_Reset(void)
@@ -603,19 +573,6 @@ static void NscSetShiftFlags(uint8_t result, uint8_t carry)
 }
 
 /* BIT b,(IX/IY+d) flags; undocumented 5/3 come from the effective address. */
-static void NscBitIndexedFlags(uint8_t value, unsigned int bit, unsigned short address)
-{
-    bool set = (value & (uint8_t)(1u << (bit & 7u))) != 0;
-    uint8_t flags = (uint8_t)((gC7010.nsc.f & 0x01) | 0x10); /* preserve C, H=1, N=0 */
-
-    if (!set)
-        flags |= (uint8_t)(0x40 | 0x04);
-    if ((bit & 7u) == 7u && set)
-        flags |= 0x80;
-    flags |= (uint8_t)(((unsigned int)address >> 8) & 0x28);
-    gC7010.nsc.f = flags;
-}
-
 /*
  * Primitives used by the ED-prefix handler (ported from the reference
  * lambdas; no ED dispatch here).
@@ -1889,35 +1846,17 @@ static uint64_t C7010_ReadU64(C7010StateReader *r)
     return lo | (hi << 32);
 }
 
-static uint32_t C7010_StateCrc32(const uint8_t *data, size_t size)
-{
-    uint32_t crc = 0xFFFFFFFFu;
-    size_t i;
-    unsigned int bit;
-
-    for (i = 0; i < size; ++i)
-    {
-        crc ^= data[i];
-        for (bit = 0; bit < 8u; ++bit)
-        {
-            if (crc & 1u)
-                crc = (crc >> 1) ^ 0xEDB88320u;
-            else
-                crc >>= 1;
-        }
-    }
-    return ~crc;
-}
-
 static uint64_t C7010_StateFnv1a64(const uint8_t *data, size_t size)
 {
-    uint64_t hash = 1469598103934665603ULL;
+    /* offset basis 0xCBF29CE484222325, prime 0x100000001B3 */
+    uint64_t hash = ((uint64_t)0xCBF29CE4u << 32) | 0x84222325u;
+    const uint64_t prime = ((uint64_t)0x100u << 32) | 0x1B3u;
     size_t i;
 
     for (i = 0; i < size; ++i)
     {
         hash ^= data[i];
-        hash *= 1099511628211ULL;
+        hash *= prime;
     }
     return hash;
 }
@@ -2013,13 +1952,12 @@ bool C7010_StateSave(uint8_t *data, size_t size)
 
     C7010_WriteU32(data, &pos, gC7010.cartridge_crc);
     C7010_WriteU32(data, &pos, (uint32_t)C7010_FIRMWARE_SIZE);
-    C7010_WriteU64(data, &pos,
-        C7010_StateFnv1a64(gC7010.firmware, C7010_FIRMWARE_SIZE));
+    C7010_WriteU64(data, &pos, gC7010.firmware_fnv1a);
 
     memcpy(data + pos, gC7010.ram, C7010_RAM_SIZE);
     pos += C7010_RAM_SIZE;
 
-    crc = C7010_StateCrc32(data, pos);
+    crc = encoding_crc32(0, data, pos);
     C7010_WriteU32(data, &pos, crc);
 
     return pos == C7010_STATE_TOTAL_SIZE;
@@ -2137,7 +2075,7 @@ static bool C7010_StateParse(const uint8_t *data, size_t size,
         ((uint32_t)data[payload_end + 1] << 8) |
         ((uint32_t)data[payload_end + 2] << 16) |
         ((uint32_t)data[payload_end + 3] << 24);
-    calculated_crc = C7010_StateCrc32(data, payload_end);
+    calculated_crc = encoding_crc32(0, data, payload_end);
     if (stored_crc != calculated_crc)
         return false;
 
@@ -2153,8 +2091,7 @@ static bool C7010_StateParse(const uint8_t *data, size_t size,
 
     if (decoded->firmware_size != C7010_FIRMWARE_SIZE)
         return false;
-    if (decoded->firmware_fnv1a !=
-        C7010_StateFnv1a64(gC7010.firmware, C7010_FIRMWARE_SIZE))
+    if (decoded->firmware_fnv1a != gC7010.firmware_fnv1a)
         return false;
 
     if (decoded->enabled != (gC7010.enabled ? 1u : 0u) ||

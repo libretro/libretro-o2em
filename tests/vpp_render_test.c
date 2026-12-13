@@ -41,4 +41,3 @@ int main(void)
     puts("PASS: disabled service row; 128 decoder/color combinations across full frame; bypass.");
     return 0;
 }
-

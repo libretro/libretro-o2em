@@ -23,6 +23,11 @@ jobs:
         cc -std=c99 -O2 -Isrc -Ilibretro-common/include tests/c7010_state.c src/c7010.c src/c7010_pal.c libretro-common/encodings/encoding_crc32.c -o tests/c7010_state_test
         tests/c7010_state_test
 
+    - name: Build and run Videopac+ render test
+      run: |
+        cc -O1 -Ilibretro-common/include -Iallegrowrapper tests/vpp_render_test.c src/vpp_cset.c allegrowrapper/wrapalleg.c -o tests/vpp_render_test
+        tests/vpp_render_test
+
     - name: Build and run savestate determinism test
       run: |
         cc -O1 -g -o tests/savestate_determinism tests/savestate_determinism.c -Ilibretro-common/include -ldl

@@ -404,15 +404,21 @@ void vpp_finish_bmp(uint8_t *vmem, int offx, int offy, int w, int h, int totw, i
 	
 	/* The EF934x output is black outside its character window. Feed that
 	 * output through the same VDC-colour transparency decoder as the
-	 * active window; the mixer also operates in the surrounding border. */
+	 * active window; the mixer also operates in the surrounding border.
+	 * Visit only the border: full rows above and below the window, and
+	 * the left and right strips beside it. */
 	for (y=0; y<toth; y++) {
-		for (x=0; x<totw; x++) {
-			if (x>=offx && x<offx+w && y>=offy && y<offy+h)
-				continue;
-			pnt = vmem + y*totw + x;
-			if (*pnt<16 && tcol[*pnt])
-				*pnt = 0;
-		}
+		int vpp_inside = (y >= offy) && (y < offy+h);
+		int vpp_x_end  = vpp_inside ? offx : totw;
+
+		pnt = vmem + y*totw;
+		for (x=0; x<vpp_x_end; x++)
+			if (pnt[x]<16 && tcol[pnt[x]])
+				pnt[x] = 0;
+		if (vpp_inside)
+			for (x=offx+w; x<totw; x++)
+				if (pnt[x]<16 && tcol[pnt[x]])
+					pnt[x] = 0;
 	}
 	for (y=0; y<h; y++){
 		pnt = vmem+(offy+y)*totw + offx;

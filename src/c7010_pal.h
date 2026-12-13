@@ -22,6 +22,9 @@
 #define C7010_PAL_FRAME_PIXELS     (456LL * 313LL)
 #define C7010_PAL_PHASE_INIT       (-24LL)
 #define C7010_PAL_FRAME_BASE       7929
+/* 8048 cycles after which the beam phase repeats: three PAL frames,
+ * 3 * 456 * 313 / 18 = 23788 */
+#define C7010_PAL_BEAM_PERIOD      23788u
 
 typedef struct
 {

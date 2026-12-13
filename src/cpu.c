@@ -23,8 +23,6 @@
 #include "vpp.h"
 #include "cpu.h"
 #include "c7010.h"
-#include "c7010_pal.h"
-
 
 #define push(d) {intRAM[sp++] = (d); if (sp > 23) sp = 8;}
 #define pull() (sp--, (sp < 8)?(sp=23):0, intRAM[sp])
@@ -70,22 +68,13 @@ int master_count;
  * approximation used by the original O2EM core.  The legacy model places the
  * counter edges at the wrong beam phase; timer interrupts then land inside
  * the cartridge's deep key-processing call chain and corrupt the 8-level
- * 8048 stack.  O2EM-NG uses the MAME 0.289 i8244 PAL timing here; derive the
- * beam phase from clk_counter so save states remain phase-continuous.
+ * 8048 stack.  O2EM-NG uses the MAME 0.289 i8244 PAL timing here; the module
+ * keeps the beam phase and T1 edge latch in its save state.
  */
-static int c7010_t1_beam_level(void)
-{
-   C7010PalPhase phase;
-   C7010Pal_Compute(clk_counter, &phase);
-   return phase.t1;
-}
-
 static int c7010_beam_active(void)
 {
    return C7010_IsActive() && app_data.euro;
 }
-
-static int g_t1_beam_last = -1;
 
 
 void init_cpu(void){
@@ -106,7 +95,7 @@ void init_cpu(void){
 	count_on=0;
 	reg_pnt=0;
 	tirq_en=xirq_en=irq_ex=xirq_pend=tirq_pend=0;
-	g_t1_beam_last = -1;
+	C7010_T1EdgeReset();
 }
 
 
@@ -179,8 +168,8 @@ void cpu_exec(void)
 
       if (c7010_beam_active())
       {
-         int level = c7010_t1_beam_level();
-         if (g_t1_beam_last >= 0 && g_t1_beam_last && !level && count_on)
+         /* sample T1 every instruction, count only while enabled */
+         if (C7010_T1FallingEdge() && count_on)
          {
             itimer++;
             if (itimer == 0)
@@ -190,7 +179,6 @@ void cpu_exec(void)
                draw_region();
             }
          }
-         g_t1_beam_last = level;
       }
 
       lastpc=pc;

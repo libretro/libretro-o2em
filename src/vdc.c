@@ -334,17 +334,18 @@ static void draw_grid(void)
    }
 }
 
-/* C7010: preserve the complete character set while the cartridge rewrites
- * the multiplexed rows with display enable off (same idea as O2EM-NG). */
-static uint8_t c7010Characters[0x80];
-static int c7010CharactersValid = 0;
-
 void draw_display(void)
 {
    int i,j,x,sm,t;
    uint8_t y,b,d1,cl,c;
    unsigned int pnt,pnt2;
-   const uint8_t *chars = c7010CharactersValid ? c7010Characters : VDCwrite;
+   /* C7010: draw characters and quads from the module's snapshot of the
+    * complete character set while the cartridge rewrites the multiplexed
+    * rows with display enable off (same idea as O2EM-NG) */
+   const uint8_t *chars = C7010_VdcChars();
+
+   if (!chars)
+      chars = VDCwrite;
 
 	for (i=clip_low/BMPW; i<clip_high/BMPW; i++)
       memset(vscreen+i*BMPW, ((ColorVector[i] & 0x38) >> 3) | (ColorVector[i] & 0x80 ? 0 : 8), BMPW);
@@ -425,15 +426,9 @@ void draw_display(void)
 void draw_region(void){
     int i;
 
-    if (!C7010_IsActive())
-    {
-       c7010CharactersValid = 0;
-    }
-    else if (!c7010CharactersValid || last_line == 0 || (VDCwrite[0xA0] & 0x20))
-    {
-       memcpy(c7010Characters, VDCwrite, sizeof(c7010Characters));
-       c7010CharactersValid = 1;
-    }
+    if (C7010_IsActive() &&
+        (!C7010_VdcChars() || last_line == 0 || (VDCwrite[0xA0] & 0x20)))
+       C7010_VdcCharsCapture(VDCwrite);
 
     /*
      * C7010/PAL uses the exact i8244 beam timebase for update-on-write.

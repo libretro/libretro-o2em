@@ -33,6 +33,22 @@ void C7010_Unload(void);
 void C7010_WriteP1(uint8_t value);
 void C7010_Run8048Cycles(unsigned int cycles, unsigned int frameCycles);
 
+/*
+ * PAL beam T1 tracking. The beam phase follows the 8048 cycles passed to
+ * C7010_Run8048Cycles() since C7010_BeamReset() and is part of the save
+ * state. C7010_T1FallingEdge() samples T1 at the current instruction
+ * boundary and reports a high-to-low transition since the last sample.
+ */
+void C7010_BeamReset(void);
+void C7010_T1EdgeReset(void);
+bool C7010_T1FallingEdge(void);
+
+/* VDC character/quad register snapshot (registers 0x00-0x7F) used for
+ * display; NULL when none has been captured. Saved with the module. */
+#define C7010_VDC_CHARS_SIZE 0x80
+const uint8_t *C7010_VdcChars(void);
+void C7010_VdcCharsCapture(const uint8_t *vdc);
+
 bool C7010_ExternalRead(uint8_t address, uint8_t *value);
 bool C7010_ExternalWrite(uint8_t address, uint8_t value);
 

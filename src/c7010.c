@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "c7010.h"
+#include "c7010_pal.h"
 #include <compat/msvc.h>
 
 #define C7010_CHESS_CART_CRC 0x77066338UL
@@ -46,6 +47,18 @@ typedef struct
     uint32_t cartridge_crc;
 
     unsigned long interleave_credit;
+
+    /* 8048 cycles since the last system init, modulo one 3-frame PAL
+     * period (C7010_PAL_BEAM_PERIOD); the beam phase is derived from it
+     * so it neither wraps with clk_counter nor loses range in a state */
+    uint32_t beam_cycles;
+    /* T1 level at the previous instruction boundary, -1 = none yet */
+    int t1_last;
+
+    /* VDC character/quad registers as last captured for display while
+     * the cartridge rewrites the multiplexed rows (O2EM-NG) */
+    bool vdc_chars_valid;
+    uint8_t vdc_chars[C7010_VDC_CHARS_SIZE];
 
     uint8_t p1;
     uint8_t to_nsc800;
@@ -106,6 +119,9 @@ bool C7010_ConfigureForCartridge(uint32_t cartridgeCrc)
 {
     gC7010.cartridge_crc = cartridgeCrc;
     gC7010.enabled = cartridgeCrc == C7010_CHESS_CART_CRC;
+    gC7010.beam_cycles = 0;
+    gC7010.t1_last = -1;
+    gC7010.vdc_chars_valid = false;
 
     if (gC7010.enabled)
     {
@@ -168,6 +184,9 @@ bool C7010_LoadFirmwareData(const uint8_t *data, size_t size)
 void C7010_Unload(void)
 {
     gC7010.enabled = false;
+    gC7010.beam_cycles = 0;
+    gC7010.t1_last = -1;
+    gC7010.vdc_chars_valid = false;
     gC7010.firmware_loaded = false;
     gC7010.cpu_reset = true;
     gC7010.execution_needs_reset = true;
@@ -1692,8 +1711,43 @@ static void C7010_ExecuteOneStep(void)
     }
 }
 
+void C7010_BeamReset(void)
+{
+    gC7010.beam_cycles = 0;
+}
+
+void C7010_T1EdgeReset(void)
+{
+    gC7010.t1_last = -1;
+}
+
+bool C7010_T1FallingEdge(void)
+{
+    C7010PalPhase phase;
+    int last = gC7010.t1_last;
+
+    C7010Pal_Compute(gC7010.beam_cycles, &phase);
+    gC7010.t1_last = phase.t1;
+    return last > 0 && !phase.t1;
+}
+
+const uint8_t *C7010_VdcChars(void)
+{
+    return (gC7010.enabled && gC7010.vdc_chars_valid) ? gC7010.vdc_chars : NULL;
+}
+
+void C7010_VdcCharsCapture(const uint8_t *vdc)
+{
+    memcpy(gC7010.vdc_chars, vdc, C7010_VDC_CHARS_SIZE);
+    gC7010.vdc_chars_valid = true;
+}
+
 void C7010_Run8048Cycles(unsigned int cycles, unsigned int frameCycles)
 {
+    if (!gC7010.enabled)
+        return;
+    gC7010.beam_cycles = (uint32_t)((gC7010.beam_cycles + cycles) %
+        C7010_PAL_BEAM_PERIOD);
     if (!gC7010.enabled || !gC7010.firmware_loaded || gC7010.cpu_reset || frameCycles == 0)
     {
         gC7010.interleave_credit = 0;
@@ -1727,7 +1781,7 @@ void C7010_Run8048Cycles(unsigned int cycles, unsigned int frameCycles)
 #define C7010_STATE_VERSION_MAJOR  1u
 #define C7010_STATE_VERSION_MINOR  0u
 #define C7010_STATE_HEADER_SIZE    20u
-#define C7010_STATE_PAYLOAD_SIZE   2142u
+#define C7010_STATE_PAYLOAD_SIZE   (2142u + 4u + 1u + 1u + C7010_VDC_CHARS_SIZE)
 #define C7010_STATE_TOTAL_SIZE     \
     (C7010_STATE_HEADER_SIZE + C7010_STATE_PAYLOAD_SIZE + 4u)
 
@@ -1754,6 +1808,9 @@ typedef struct
     uint64_t to_8048_write_generation;
     uint64_t to_8048_read_generation;
     uint64_t interleave_credit;
+    uint32_t beam_cycles;
+    uint8_t t1_last, vdc_chars_valid;
+    uint8_t vdc_chars[C7010_VDC_CHARS_SIZE];
     uint32_t cartridge_crc;
     uint32_t firmware_size;
     uint64_t firmware_fnv1a;
@@ -1948,6 +2005,11 @@ bool C7010_StateSave(uint8_t *data, size_t size)
     C7010_WriteU64(data, &pos, (uint64_t)gC7010.to_8048_write_generation);
     C7010_WriteU64(data, &pos, (uint64_t)gC7010.to_8048_read_generation);
     C7010_WriteU64(data, &pos, (uint64_t)gC7010.interleave_credit);
+    C7010_WriteU32(data, &pos, gC7010.beam_cycles);
+    C7010_WriteU8(data, &pos, gC7010.t1_last < 0 ? 0xFFu : (uint8_t)gC7010.t1_last);
+    C7010_WriteU8(data, &pos, gC7010.vdc_chars_valid ? 1u : 0u);
+    memcpy(data + pos, gC7010.vdc_chars, C7010_VDC_CHARS_SIZE);
+    pos += C7010_VDC_CHARS_SIZE;
 
     C7010_WriteU32(data, &pos, gC7010.cartridge_crc);
     C7010_WriteU32(data, &pos, (uint32_t)C7010_FIRMWARE_SIZE);
@@ -2051,6 +2113,13 @@ static bool C7010_StateParse(const uint8_t *data, size_t size,
     decoded->to_8048_write_generation = C7010_ReadU64(&reader);
     decoded->to_8048_read_generation = C7010_ReadU64(&reader);
     decoded->interleave_credit = C7010_ReadU64(&reader);
+    decoded->beam_cycles = C7010_ReadU32(&reader);
+    decoded->t1_last = C7010_ReadU8(&reader);
+    decoded->vdc_chars_valid = C7010_ReadU8(&reader);
+    if (!reader.ok || reader.pos + C7010_VDC_CHARS_SIZE > reader.size)
+        return false;
+    memcpy(decoded->vdc_chars, reader.data + reader.pos, C7010_VDC_CHARS_SIZE);
+    reader.pos += C7010_VDC_CHARS_SIZE;
 
     decoded->cartridge_crc = C7010_ReadU32(&reader);
     decoded->firmware_size = C7010_ReadU32(&reader);
@@ -2076,7 +2145,10 @@ static bool C7010_StateParse(const uint8_t *data, size_t size,
         decoded->cpu_reset > 1u || decoded->execution_needs_reset > 1u ||
         decoded->initialized > 1u || decoded->stopped > 1u ||
         decoded->iff1 > 1u || decoded->iff2 > 1u ||
-        decoded->interrupt_mode > 2u)
+        decoded->interrupt_mode > 2u ||
+        decoded->beam_cycles >= C7010_PAL_BEAM_PERIOD ||
+        (decoded->t1_last > 1u && decoded->t1_last != 0xFFu) ||
+        decoded->vdc_chars_valid > 1u)
         return false;
 
     if (decoded->firmware_size != C7010_FIRMWARE_SIZE)
@@ -2121,6 +2193,10 @@ bool C7010_StateLoad(const uint8_t *data, size_t size)
     gC7010.to_8048_read_generation =
         (unsigned long)decoded.to_8048_read_generation;
     gC7010.interleave_credit = (unsigned long)decoded.interleave_credit;
+    gC7010.beam_cycles = decoded.beam_cycles;
+    gC7010.t1_last = decoded.t1_last == 0xFFu ? -1 : (int)decoded.t1_last;
+    gC7010.vdc_chars_valid = decoded.vdc_chars_valid != 0;
+    memcpy(gC7010.vdc_chars, decoded.vdc_chars, C7010_VDC_CHARS_SIZE);
 
     gC7010.nsc.pc = decoded.pc;
     gC7010.nsc.sp = decoded.sp;

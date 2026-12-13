@@ -417,6 +417,7 @@ int init_system(void)
    line_count     = 0;
    itimer         = 0;
    clk_counter    = 0;
+   C7010_BeamReset();
    init_roms();
    for(i=0; i<256; i++)
    {
